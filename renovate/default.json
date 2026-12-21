@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Account-wide Renovate policy: one weekly pull request per repository for minor and patch updates, merged when CI passes; security fixes at once; majors wait for review.",
-  "extends": ["config:recommended"],
+  "description": "Account-wide Renovate policy: one weekly pull request per repository for minor and patch updates, merged when CI passes; security fixes at once; majors wait for review; GitHub Actions pinned to commits.",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
   "timezone": "Europe/Berlin",
   "schedule": ["before 6am on monday"],
   "dependencyDashboard": false,

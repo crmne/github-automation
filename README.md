@@ -199,7 +199,10 @@ Every repository's `renovate.json` extends `renovate/default.json` here, the
 account's Renovate policy: one pull request per repository each Monday morning
 (Berlin) with every minor and patch update, merged once CI passes and each
 release is three days old; security fixes at any time, also merged on green;
-majors one at a time, left for review; no Dependency Dashboard. Commit-pinned
+majors one at a time, left for review; no Dependency Dashboard. GitHub Actions
+are pinned to commits, with the version kept in a comment, in that weekly pull
+request: a tag can be moved to other code, a commit cannot, and it is the
+finding zizmor reports most. Commit-pinned
 git dependencies (our patched forks), egui and winit are never moved, and the
 fastframe crates move together. Go updates run `go mod tidy`, so `go.sum` drops
 old hashes and CI's tidy checks pass. Ruby is its own group, opened at any time
