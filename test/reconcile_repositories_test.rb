@@ -143,6 +143,7 @@ class ReconcileRepositoriesTest < Minitest::Test
       when %r{/contents/(.+)\?ref=head\z}
         text = @files[Regexp.last_match(1)]
         raise GitHub::Error, 'GitHub returned HTTP 404' if text.nil?
+        return text.map { |name| { 'type' => 'file', 'name' => name } } if text.is_a?(Array)
 
         { 'type' => 'file', 'encoding' => 'base64', 'content' => [text].pack('m') }
       else raise "unexpected GET #{path}"
@@ -519,6 +520,43 @@ class ReconcileRepositoriesTest < Minitest::Test
 
     assert_empty api.trees
     assert_equal 0, @changes
+  end
+
+  def test_repositories_with_workflows_get_the_workflow_audit
+    api, = reconcile_current({ '.github/workflows' => %w[test.yml release.yaml] })
+
+    assert_equal 1, @changes
+    assert_equal ['.github/workflows/zizmor.yml'], api.trees.first.fetch(:tree).map { |entry| entry.fetch(:path) }
+    assert_equal [File.read(File.join(TEMPLATES, 'zizmor.yml'))], api.blobs
+  end
+
+  def test_repositories_that_already_audit_their_workflows_keep_their_own
+    %w[zizmor.yml actions-zizmor.yaml].each do |audit|
+      api, = reconcile_current({ '.github/workflows' => ['test.yml', audit] })
+
+      assert_empty api.trees, audit
+    end
+  end
+
+  def test_a_workflows_folder_without_workflows_gets_no_audit
+    api, = reconcile_current({ '.github/workflows' => %w[README.md actions.lock] })
+
+    assert_empty api.trees
+  end
+
+  def test_the_workflow_audit_pins_its_actions_and_holds_no_credentials
+    workflow = YAML.safe_load(File.read(File.join(TEMPLATES, 'zizmor.yml')))
+    steps = workflow.dig('jobs', 'zizmor', 'steps')
+
+    assert_equal({}, workflow.fetch('permissions'))
+    assert(steps.all? { |step| step.fetch('uses').match?(/@\h{40}\z/) })
+    assert_equal false, steps.first.dig('with', 'persist-credentials')
+  end
+
+  def test_this_repository_runs_the_workflow_audit_it_distributes
+    own = File.read(File.expand_path('../.github/workflows/zizmor.yml', __dir__))
+
+    assert_equal File.read(File.join(TEMPLATES, 'zizmor.yml')), own
   end
 
   def account_policy

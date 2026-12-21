@@ -12,6 +12,11 @@ class ReconcileRepositories
     '.coderabbit.yaml' => 'coderabbit.yaml',
     'renovate.json' => 'renovate.json'
   }.freeze
+  # zizmor audits a repository's GitHub Actions workflows. Only a repository
+  # that has workflows, and no zizmor workflow under any name, gets this one.
+  # Renovate moves its pinned actions afterwards, so copies are never upgraded.
+  WORKFLOW_AUDIT = '.github/workflows/zizmor.yml'
+  WORKFLOW_AUDIT_TEMPLATE = 'zizmor.yml'
   # SHA-256 digests of every earlier version of the CodeRabbit configuration
   # and Renovate's file, stripped and with LF line endings. A file matching one
   # of these was never edited in its repository, so it is upgraded to the
@@ -255,6 +260,7 @@ class ReconcileRepositories
     files = MANAGED_FILES.keys.to_h { |path| [path, content(name, path, sha)] }
     missing = MANAGED_FILES.select { |path, _| files[path].nil? }
     missing.delete('.github/FUNDING.yml') if ORGANIZATION_REPOSITORIES.include?(name)
+    missing[WORKFLOW_AUDIT] = WORKFLOW_AUDIT_TEMPLATE if unaudited_workflows?(name, sha)
     agents, sections = files['AGENTS.md'] && agents_with_sections(files['AGENTS.md'], label)
     upgrades = PREVIOUS_TEMPLATE_DIGESTS.keys.filter_map do |path|
       upgraded = files[path] && upgraded_template(path, files[path], label)
@@ -298,7 +304,7 @@ class ReconcileRepositories
       title: 'Apply account repository policy',
       head: branch,
       base: default_branch,
-      body: "Align this repository with the account-wide maintainer, review, pull request, release-notes, triage, sponsorship, and dependency policy."
+      body: "Align this repository with the account-wide maintainer, review, pull request, release-notes, triage, sponsorship, dependency, and workflow security policy."
     })
     1
   end
@@ -498,6 +504,16 @@ class ReconcileRepositories
   rescue GitHub::Error => error
     return false if error.message.include?('HTTP 404')
     raise
+  end
+
+  # Whether the repository has GitHub Actions workflows that zizmor does not
+  # audit yet.
+  def unaudited_workflows?(name, ref)
+    entries = content(name, '.github/workflows', ref)
+    return false unless entries.is_a?(Array)
+
+    workflows = entries.select { |entry| entry['type'] == 'file' }.map { |entry| entry['name'].to_s }.grep(/\.ya?ml\z/i)
+    workflows.any? && workflows.none? { |workflow| workflow.match?(/zizmor/i) }
   end
 
   def content(name, path, ref)

@@ -124,7 +124,10 @@ commit. For repositories that are not forks, it:
   same pull request;
 - upgrades unedited earlier CodeRabbit configurations, removes unedited Copilot
   Triage workflows, and brings each triage policy to the account's settings, in
-  that same pull request; and
+  that same pull request;
+- adds a zizmor workflow that audits the repository's GitHub Actions workflows,
+  in that same pull request, when it has workflows and none of them runs zizmor;
+  and
 - removes `.github/dependabot.yml` in that same pull request so version-update
   pull requests stay disabled.
 
@@ -177,6 +180,20 @@ request that commits review evidence, the other one that takes a dependency
 from anywhere but its registry and the maintainer's repositories. A
 configuration matching an earlier template in `PREVIOUS_TEMPLATE_DIGESTS` is
 upgraded; an edited one is reported and kept.
+
+A repository with GitHub Actions workflows gets `.github/workflows/zizmor.yml`
+(`templates/zizmor.yml`), which runs [zizmor](https://docs.zizmor.sh) when
+anything under `.github` changes, on pull requests and on the default branch.
+zizmor reports workflows that could leak or misuse credentials: actions not
+pinned to a commit, tokens with more access than a job needs, checkouts that
+keep their token, and code injected through expressions. A public repository
+sends its findings to code scanning, under the Security tab, and the check
+never fails. Code scanning costs extra on a private repository, so there the
+findings are printed in the job log and a high-severity one fails the check.
+The workflow holds no secret, pins its two actions to commits, and is added
+once: Renovate moves the pins afterwards, so copies are never upgraded from
+here. A repository with no workflows, or with a workflow whose file name
+contains `zizmor`, is left alone. This repository runs the same file.
 
 Every repository's `renovate.json` extends `renovate/default.json` here, the
 account's Renovate policy: one pull request per repository each Monday morning
