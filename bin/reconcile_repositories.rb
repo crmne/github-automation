@@ -117,6 +117,8 @@ class ReconcileRepositories
     delete_branch_on_merge: true
   }.freeze
 
+  SECRET_SCANNING_FEATURES = %w[secret_scanning secret_scanning_push_protection].freeze
+
   def self.token_env(organization)
     format(POLICY_TOKEN_ENV, organization.upcase.tr('-', '_'))
   end
@@ -205,6 +207,8 @@ class ReconcileRepositories
       end
     end
 
+    changes += reconcile_security(repo, name, label) unless fork || repo['private'] != false
+
     unless fork || repo['size'].to_i.zero?
       changes += reconcile_ruleset(name, label)
       changes += reconcile_files(repo) if @manage_files
@@ -213,6 +217,59 @@ class ReconcileRepositories
   rescue GitHub::Error => error
     warn "Skipped #{label}: #{error.message}"
     0
+  end
+
+  # Security features that are free on public repositories. Each is reconciled
+  # on its own, so one GitHub refuses never keeps the others off.
+  def reconcile_security(repo, name, label)
+    [
+      security_step(label, 'private vulnerability reporting') { reconcile_private_reporting(name, label) },
+      security_step(label, 'secret scanning') { reconcile_secret_scanning(repo, name, label) },
+      security_step(label, 'code scanning') { reconcile_code_scanning(repo, name, label) }
+    ].sum
+  end
+
+  def security_step(label, feature)
+    yield
+  rescue GitHub::Error => error
+    warn "Skipped #{label} #{feature}: #{error.message}"
+    0
+  end
+
+  def reconcile_private_reporting(name, label)
+    status = @api.get("repos/#{name}/private-vulnerability-reporting")
+    return 0 if status.is_a?(Hash) && status['enabled'] == true
+
+    change("#{label}: private vulnerability reporting") { @api.put("repos/#{name}/private-vulnerability-reporting") }
+  end
+
+  # GitHub leaves security_and_analysis out for a token without admin access,
+  # so a missing status is unknown rather than disabled.
+  def reconcile_secret_scanning(repo, name, label)
+    current = repo['security_and_analysis']
+    raise GitHub::Error, 'the token cannot read its status' unless current.is_a?(Hash)
+
+    missing = SECRET_SCANNING_FEATURES.reject { |feature| current.dig(feature, 'status') == 'enabled' }
+    return 0 if missing.empty?
+
+    change("#{label}: #{missing.map { |feature| feature.tr('_', ' ') }.join(' and ')}") do
+      @api.patch("repos/#{name}", { security_and_analysis: missing.to_h { |feature| [feature, { status: 'enabled' }] } })
+    end
+  end
+
+  # Turns on CodeQL's default setup where GitHub finds a language it can scan.
+  # It would disable a CodeQL workflow the repository already has, so such a
+  # repository keeps its own.
+  def reconcile_code_scanning(repo, name, label)
+    return 0 if repo['size'].to_i.zero?
+
+    setup = @api.get("repos/#{name}/code-scanning/default-setup")
+    return 0 unless setup['state'] == 'not-configured' && setup['languages'].to_a.any?
+    return 0 if workflow_names(name, repo.fetch('default_branch')).grep(/codeql/i).any?
+
+    change("#{label}: CodeQL default setup") do
+      @api.patch("repos/#{name}/code-scanning/default-setup", { state: 'configured' })
+    end
   end
 
   # An organization's fine-grained token cannot read or change the owner's
@@ -509,11 +566,15 @@ class ReconcileRepositories
   # Whether the repository has GitHub Actions workflows that zizmor does not
   # audit yet.
   def unaudited_workflows?(name, ref)
-    entries = content(name, '.github/workflows', ref)
-    return false unless entries.is_a?(Array)
-
-    workflows = entries.select { |entry| entry['type'] == 'file' }.map { |entry| entry['name'].to_s }.grep(/\.ya?ml\z/i)
+    workflows = workflow_names(name, ref)
     workflows.any? && workflows.none? { |workflow| workflow.match?(/zizmor/i) }
+  end
+
+  def workflow_names(name, ref)
+    entries = content(name, '.github/workflows', ref)
+    return [] unless entries.is_a?(Array)
+
+    entries.select { |entry| entry['type'] == 'file' }.map { |entry| entry['name'].to_s }.grep(/\.ya?ml\z/i)
   end
 
   def content(name, path, ref)

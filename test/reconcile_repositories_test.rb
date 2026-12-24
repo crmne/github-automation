@@ -857,4 +857,127 @@ class ReconcileRepositoriesTest < Minitest::Test
     assert_includes output, 'crmne/project: linear default-branch history'
     assert_includes output, 'crmne/project: policy pull request (AGENTS.md'
   end
+
+  class SecurityAPI
+    attr_reader :writes
+
+    def initialize(reporting: false, setup: { 'state' => 'not-configured', 'languages' => ['ruby'] }, workflows: [], refuse: nil)
+      @reporting = reporting
+      @setup = setup
+      @workflows = workflows
+      @refuse = refuse
+      @writes = []
+    end
+
+    def get(path)
+      case path
+      when %r{/private-vulnerability-reporting\z} then { 'enabled' => @reporting }
+      when %r{/code-scanning/default-setup\z} then @setup
+      when %r{/contents/\.github/workflows\?ref=main\z} then @workflows.map { |name| { 'type' => 'file', 'name' => name } }
+      else raise "unexpected GET #{path}"
+      end
+    end
+
+    %i[put patch].each do |verb|
+      define_method(verb) do |path, body = nil|
+        raise GitHub::Error, 'GitHub returned HTTP 403' if @refuse && path.end_with?(@refuse)
+
+        @writes << [verb, path, body]
+      end
+    end
+  end
+
+  REPORTING_WRITE = [:put, 'repos/crmne/project/private-vulnerability-reporting', nil].freeze
+  CODEQL_WRITE = [:patch, 'repos/crmne/project/code-scanning/default-setup', { state: 'configured' }].freeze
+
+  def secret_scanning(scanning, push_protection)
+    { 'secret_scanning' => { 'status' => scanning }, 'secret_scanning_push_protection' => { 'status' => push_protection } }
+  end
+
+  def reconcile_security(api, dry_run: false, **repo)
+    repo = { 'full_name' => 'crmne/project', 'default_branch' => 'main', 'size' => 10, 'private' => false,
+             'security_and_analysis' => secret_scanning('disabled', 'disabled') }.merge(repo.transform_keys(&:to_s))
+    reconciler = ReconcileRepositories.new(api, owner: 'crmne', templates: TEMPLATES, dry_run: dry_run)
+    capture_io { @changes = reconciler.send(:reconcile_security, repo, 'crmne/project', 'crmne/project') }
+  end
+
+  def test_public_repositories_get_every_free_security_feature
+    api = SecurityAPI.new
+    reconcile_security(api)
+
+    secrets = { security_and_analysis: { 'secret_scanning' => { status: 'enabled' },
+                                         'secret_scanning_push_protection' => { status: 'enabled' } } }
+    assert_equal [REPORTING_WRITE, [:patch, 'repos/crmne/project', secrets], CODEQL_WRITE], api.writes
+    assert_equal 3, @changes
+  end
+
+  def test_security_features_already_on_are_left_alone
+    api = SecurityAPI.new(reporting: true, setup: { 'state' => 'configured', 'languages' => ['ruby'] })
+    reconcile_security(api, security_and_analysis: secret_scanning('enabled', 'enabled'))
+
+    assert_empty api.writes
+    assert_equal 0, @changes
+  end
+
+  def test_only_the_missing_secret_scanning_feature_is_turned_on
+    api = SecurityAPI.new
+    reconcile_security(api, security_and_analysis: secret_scanning('enabled', 'disabled'))
+
+    body = { security_and_analysis: { 'secret_scanning_push_protection' => { status: 'enabled' } } }
+    assert_includes api.writes, [:patch, 'repos/crmne/project', body]
+  end
+
+  def test_an_unknown_secret_scanning_status_is_skipped_not_guessed
+    api = SecurityAPI.new
+    _output, error = reconcile_security(api, security_and_analysis: nil)
+
+    assert_equal [REPORTING_WRITE, CODEQL_WRITE], api.writes
+    assert_includes error, 'Skipped crmne/project secret scanning'
+  end
+
+  def test_code_scanning_needs_code_it_can_scan
+    [{ setup: { 'state' => 'not-configured', 'languages' => [] } }, { setup: { 'state' => 'not-configured' } }].each do |state|
+      api = SecurityAPI.new(**state)
+      reconcile_security(api)
+      refute_includes api.writes, CODEQL_WRITE
+    end
+    api = SecurityAPI.new
+    reconcile_security(api, size: 0)
+    refute_includes api.writes, CODEQL_WRITE
+  end
+
+  def test_a_repositorys_own_codeql_workflow_is_kept
+    api = SecurityAPI.new(workflows: ['ci.yml', 'codeql.yml'])
+    reconcile_security(api)
+
+    refute_includes api.writes, CODEQL_WRITE
+  end
+
+  def test_one_refused_security_feature_does_not_stop_the_others
+    api = SecurityAPI.new(refuse: 'private-vulnerability-reporting')
+    _output, error = reconcile_security(api)
+
+    assert_equal 2, @changes
+    assert_includes api.writes, CODEQL_WRITE
+    assert_includes error, 'Skipped crmne/project private vulnerability reporting: GitHub returned HTTP 403'
+  end
+
+  def test_a_security_dry_run_writes_nothing
+    api = SecurityAPI.new
+    output, = reconcile_security(api, dry_run: true)
+
+    assert_empty api.writes
+    assert_includes output, 'Would change crmne/project: CodeQL default setup'
+  end
+
+  def test_private_repositories_get_no_paid_security_features
+    [{ 'private' => true }, {}].each do |visibility|
+      api = RepositoryAPI.new
+      repo = { 'full_name' => 'crmne/project', 'name' => 'project', 'default_branch' => 'main', 'size' => 10,
+               'fork' => false }.merge(visibility)
+      capture_io { ReconcileRepositories.new(api, owner: 'crmne', templates: TEMPLATES).send(:reconcile, repo) }
+
+      assert_empty api.calls.grep(/private-vulnerability|code-scanning/)
+    end
+  end
 end

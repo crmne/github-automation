@@ -115,6 +115,8 @@ commit. For repositories that are not forks, it:
   allowing direct maintainer commits;
 - enables vulnerability alerts but disables Dependabot security-update pull
   requests;
+- turns on, for public repositories, private vulnerability reporting, secret
+  scanning with push protection, and CodeQL's default setup;
 - opens one pull request when `AGENTS.md`, Copilot instructions, triage policy,
   or the funding configuration (GitHub Sponsors and Patreon) is missing;
 - adds the owner's Patreon page to an existing `.github/FUNDING.yml` that names
@@ -195,6 +197,16 @@ once: Renovate moves the pins afterwards, so copies are never upgraded from
 here. A repository with no workflows, or with a workflow whose file name
 contains `zizmor`, is left alone. This repository runs the same file.
 
+The security features are the ones GitHub gives public repositories for free;
+private repositories would need a paid license, so they get none. CodeQL's
+default setup is turned on where GitHub finds a language it can scan, and again
+later for a repository that gains one. It would disable a CodeQL workflow the
+repository already has, so a repository with a workflow whose file name contains
+`codeql` keeps its own. Default setup does not scan pull requests from forks:
+their findings show up once merged. A feature GitHub refuses is reported and
+skipped without holding back the others. Dependabot malware alerts have no
+documented API and are turned on by hand.
+
 Every repository's `renovate.json` extends `renovate/default.json` here, the
 account's Renovate policy: one pull request per repository each Monday morning
 (Berlin) with every minor and patch update, merged once CI passes and each
@@ -262,9 +274,9 @@ rules of its own, since a repository's own words rarely cover both.
 Forks follow their upstream's workflow, so the policy leaves most of them
 alone. They are watched, get vulnerability alerts, and have Dependabot security
 pull requests disabled: these only affect the owner's notifications and never
-change the fork's code or history. They receive no other repository settings:
-enabling issues and discussions would draw reports away from upstream, and
-squash-only merges, branch deletion, and merge-option changes would diverge
+change the fork's code or history. They receive no other repository or security
+settings: enabling issues and discussions would draw reports away from upstream,
+and squash-only merges, branch deletion, and merge-option changes would diverge
 from how upstream accepts work. They receive no linear-history ruleset, which
 would reject syncing an upstream that uses merge commits, and no policy-file
 pull request (agent guide, Copilot instructions, triage, funding, release-notes
