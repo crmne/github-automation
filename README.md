@@ -192,6 +192,8 @@ keep their token, and code injected through expressions. A public repository
 sends its findings to code scanning, under the Security tab, and the check
 never fails. Code scanning costs extra on a private repository, so there the
 findings are printed in the job log and a high-severity one fails the check.
+In a private repository it runs on pull requests only, not on pushes, because
+Actions minutes cost money there.
 The workflow holds no secret, pins its two actions to commits, and is added
 once: Renovate moves the pins afterwards, so copies are never upgraded from
 here. A repository with no workflows, or with a workflow whose file name
