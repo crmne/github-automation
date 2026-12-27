@@ -103,6 +103,11 @@
       "groupSlug": "ruby",
       "schedule": ["at any time"],
       "minimumReleaseAge": "1 day"
+    },
+    {
+      "description": "Ruby 4.1 waits until the gems our apps need run on it: on 2026-12-27 pg, ffi and google-protobuf had no builds for it, so bundle install fails. Remove this rule once they do",
+      "matchDepNames": ["ruby", "/(^|/)library/ruby$/"],
+      "allowedVersions": "!/^4\\.1([.-]|$)/"
     }
   ]
 }
